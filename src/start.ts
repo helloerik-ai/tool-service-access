@@ -1,6 +1,10 @@
 import { createToolServiceApp } from './app.js';
 import { readConfig } from './config.js';
-import { exampleTextStats } from './example.js';
+import {
+    archiveAccessPreset, assignAccessPreset, createAccessPreset, describeAccessGrant, describeAccessPreset,
+    listAccessActivity, listAccessGrants, listAccessPresetAssignments, listAccessPresets, listGrantableCapabilities,
+    proposeAccess, proposeAccessRevocation, reviseAccessPreset, revokeAccessPresetAssignment,
+} from './access.js';
 import { manifest } from './manifest.js';
 import { readBuildCommit } from './provenance.js';
 import { nextRegistrationDelay, registrationOptions, ToolServiceRegistration } from './registration.js';
@@ -13,7 +17,22 @@ const server = createToolServiceApp({
     buildCommit,
     manifest,
     registration: registration.current,
-    tools: { example_text_stats: exampleTextStats },
+    tools: {
+        list_access_grants: listAccessGrants,
+        describe_access_grant: describeAccessGrant,
+        list_grantable_capabilities: listGrantableCapabilities,
+        list_access_activity: listAccessActivity,
+        propose_access: proposeAccess,
+        propose_access_revocation: proposeAccessRevocation,
+        list_access_presets: listAccessPresets,
+        describe_access_preset: describeAccessPreset,
+        create_access_preset: createAccessPreset,
+        revise_access_preset: reviseAccessPreset,
+        archive_access_preset: archiveAccessPreset,
+        list_access_preset_assignments: listAccessPresetAssignments,
+        assign_access_preset: assignAccessPreset,
+        revoke_access_preset_assignment: revokeAccessPresetAssignment,
+    },
 });
 
 async function register(): Promise<void> {

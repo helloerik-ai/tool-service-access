@@ -1,12 +1,12 @@
 {
   "environment": "dev",
-  "serviceId": "tool-service-name",
+  "serviceId": "access-tools",
   "erikApiUrl": "https://api-dev.helloerik.ai",
-  "serviceOrigin": "https://tool-service-name-dev.helloerik.ai",
-  "targetIdentifier": "tool-service-name-dev",
-  "podName": "pod-tool-service-name-dev-node",
+  "serviceOrigin": "https://access-tools-dev.helloerik.ai",
+  "targetIdentifier": "access-tools-dev",
+  "podName": "pod-access-tools-dev-node",
   "deployHost": "runner@CHANGE_ME",
-  "remoteRoot": "/var/lib/pods/tool-service-name-dev/src",
+  "remoteRoot": "/var/lib/pods/access-tools-dev/src",
   "requiredSettings": [
     "ERIK_ENVIRONMENT",
     "ERIK_API_URL",

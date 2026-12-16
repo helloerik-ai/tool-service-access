@@ -1,27 +1,48 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseToolServiceManifest, TOOL_SERVICE_HEADERS, toolServiceInvocationPath } from '@helloerik-ai/tool-service-runtime';
-import { createToolServiceApp, ToolExecutionError } from '../src/app.js';
-import { exampleTextStats } from '../src/example.js';
+import {
+    archiveAccessPreset, assignAccessPreset, createAccessPreset, describeAccessGrant, describeAccessPreset,
+    listAccessActivity, listAccessPresetAssignments, listAccessPresets, listGrantableCapabilities,
+    proposeAccess, proposeAccessRevocation, reviseAccessPreset, revokeAccessPresetAssignment,
+} from '../src/access.js';
+import { createToolServiceApp, ToolExecutionError, type ToolHandler } from '../src/app.js';
 import { manifest } from '../src/manifest.js';
 import { claimResponse, invocationHeaders, stalledRequest, streamedRequest, withServer } from './harness.js';
 
-function app(options: { fetcher?: typeof fetch; handler?: typeof exampleTextStats } = {}) {
+const emptyGrants: ToolHandler = async () => ({ grants: [] });
+
+function app(options: { fetcher?: typeof fetch; handler?: ToolHandler } = {}) {
     return createToolServiceApp({
         apiUrl: 'http://127.0.0.1:3001',
         buildCommit: 'development',
         manifest,
         registration: () => undefined,
-        tools: { example_text_stats: options.handler ?? exampleTextStats },
-        fetcher: options.fetcher ?? (async (_input, init) => claimResponse([], init)),
+        tools: {
+            list_access_grants: options.handler ?? emptyGrants,
+            describe_access_grant: describeAccessGrant,
+            list_grantable_capabilities: listGrantableCapabilities,
+            list_access_activity: listAccessActivity,
+            propose_access: proposeAccess,
+            propose_access_revocation: proposeAccessRevocation,
+            list_access_presets: listAccessPresets,
+            describe_access_preset: describeAccessPreset,
+            create_access_preset: createAccessPreset,
+            revise_access_preset: reviseAccessPreset,
+            archive_access_preset: archiveAccessPreset,
+            list_access_preset_assignments: listAccessPresetAssignments,
+            assign_access_preset: assignAccessPreset,
+            revoke_access_preset_assignment: revokeAccessPresetAssignment,
+        },
+        fetcher: options.fetcher ?? (async (_input, init) => claimResponse(undefined, init)),
     });
 }
 
 async function invoke(origin: string, init: RequestInit = {}): Promise<Response> {
-    return fetch(`${origin}${toolServiceInvocationPath('example_text_stats')}`, {
+    return fetch(`${origin}${toolServiceInvocationPath('list_access_grants')}`, {
         method: 'POST',
         headers: invocationHeaders(),
-        body: JSON.stringify({ text: 'one two' }),
+        body: JSON.stringify({}),
         ...init,
     });
 }
@@ -42,7 +63,7 @@ test('serves starting health and the exact retained manifest shape', async () =>
 
 test('requires exact method, content type, authentication, and invocation identity', async () => {
     await withServer(app(), async origin => {
-        const path = `${origin}${toolServiceInvocationPath('example_text_stats')}`;
+        const path = `${origin}${toolServiceInvocationPath('list_access_grants')}`;
         assert.equal((await fetch(path)).status, 405);
         assert.equal((await invoke(origin, { headers: { ...invocationHeaders(), 'Content-Type': 'text/plain' } })).status, 415);
         assert.equal((await invoke(origin, { headers: { 'Content-Type': 'application/json' } })).status, 401);
@@ -52,7 +73,7 @@ test('requires exact method, content type, authentication, and invocation identi
 
 test('refuses expired deadlines before claim', async () => {
     let calls = 0;
-    await withServer(app({ fetcher: async (_input, init) => { calls += 1; return claimResponse([], init); } }), async origin => {
+    await withServer(app({ fetcher: async (_input, init) => { calls += 1; return claimResponse(undefined, init); } }), async origin => {
         const response = await invoke(origin, {
             headers: invocationHeaders({ [TOOL_SERVICE_HEADERS.deadline]: new Date(Date.now() - 1000).toISOString() }),
         });
@@ -63,7 +84,7 @@ test('refuses expired deadlines before claim', async () => {
 
 test('bounds streamed request bodies before parsing or claim', async () => {
     let claims = 0;
-    await withServer(app({ fetcher: async (_input, init) => { claims += 1; return claimResponse([], init); } }), async origin => {
+    await withServer(app({ fetcher: async (_input, init) => { claims += 1; return claimResponse(undefined, init); } }), async origin => {
         const response = await streamedRequest(origin, [Buffer.alloc(200_000, 32), Buffer.alloc(100_000, 32)], invocationHeaders());
         assert.equal(response.status, 400);
         assert.equal(claims, 0);
@@ -72,7 +93,7 @@ test('bounds streamed request bodies before parsing or claim', async () => {
 
 test('deadline expiry stops a stalled streamed body before claim', async () => {
     let claims = 0;
-    await withServer(app({ fetcher: async (_input, init) => { claims += 1; return claimResponse([], init); } }), async origin => {
+    await withServer(app({ fetcher: async (_input, init) => { claims += 1; return claimResponse(undefined, init); } }), async origin => {
         const started = Date.now();
         const response = await stalledRequest(origin, invocationHeaders({
             [TOOL_SERVICE_HEADERS.deadline]: new Date(Date.now() + 100).toISOString(),
@@ -102,7 +123,7 @@ test('undeclared API routes are refused after claim but before API dispatch', as
     await withServer(app({
         fetcher: async (_input, init) => {
             calls += 1;
-            return claimResponse([], init);
+            return claimResponse(undefined, init);
         },
         handler: async (_argumentsValue, context) => {
             await context.erik.request({ method: 'GET', path: '/api/undeclared' });
@@ -166,12 +187,12 @@ test('bounds results and never exposes thrown error details', async () => {
     });
 });
 
-test('claims before running the deterministic no-API example', async () => {
+test('claims before running a tool handler', async () => {
     let claimed = false;
-    await withServer(app({ fetcher: async (_input, init) => { claimed = true; return claimResponse([], init); } }), async origin => {
+    await withServer(app({ fetcher: async (_input, init) => { claimed = true; return claimResponse(undefined, init); } }), async origin => {
         const response = await invoke(origin);
         assert.equal(response.status, 200);
         assert.equal(claimed, true);
-        assert.deepEqual(await response.json(), { result: { characterCount: 7, wordCount: 2 } });
+        assert.deepEqual(await response.json(), { result: { grants: [] } });
     });
 });

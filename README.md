@@ -1,53 +1,67 @@
-# Erik Tool Service Template
+# Erik Access Tool Service
 
-GitHub template for a small independently deployed Node 24.15 TypeScript service that provides tools for operating Erik. It is framework-free, has no MCP transport, and ships one deterministic no-API example intended for replacement.
+`@helloerik-ai/tool-service-access` is Erik's independently deployed service for inspecting and managing connected-service access through model tools. Its service id is `access-tools`; its public hosts are `access-tools-dev.helloerik.ai` and `access-tools.helloerik.ai`.
 
-The service publishes `/health` and `/.well-known/erik-tool-service.json`, registers and heartbeats against one environment-fixed Erik API, and accepts invocations at `/erik/tool-service/tools/<tool>`. The registration secret is used only for registration. Every invocation uses a separate short-lived credential that is atomically claimed before tool work.
+The service publishes `/health` and `/.well-known/erik-tool-service.json`, registers with one environment-fixed Erik API, and accepts claimed invocations at `/erik/tool-service/tools/<tool>`. It has no database, connector integration, credential access, browser session or MCP transport.
 
-## Generate a Proof Service
+## Tools
 
-Create a repository from this GitHub template, then make the following exact replacements from the repository root. The example name below generates `proof-service` at `proof-service[-dev].helloerik.ai`:
+1. `list_access_grants` calls `GET /api/grants` for safely scoped stored grant records.
+2. `describe_access_grant` calls `GET /api/grants/{grantId}` for one safely scoped stored grant.
+3. `list_grantable_capabilities` calls `GET /api/connections` and returns only safe connection identity and current capability action, label, description and approval policy.
+4. `list_access_activity` calls `GET /api/activity` for bounded authorization decisions.
+5. `propose_access` calls `POST /api/access-proposals` with kind `grant`.
+6. `propose_access_revocation` calls `POST /api/access-proposals` with kind `revoke_grant`.
+7. `list_access_presets` calls `GET /api/access-presets`.
+8. `describe_access_preset` calls `GET /api/access-presets/{presetId}`.
+9. `create_access_preset` calls `POST /api/access-presets`.
+10. `revise_access_preset` calls `POST /api/access-presets/{presetId}/revisions`.
+11. `archive_access_preset` calls `POST /api/access-presets/{presetId}/archive`.
+12. `list_access_preset_assignments` calls `GET /api/access-preset-assignments`, optionally with canonical `presetId` query filtering.
+13. `assign_access_preset` calls `POST /api/access-proposals` with kind `assign_preset`.
+14. `revoke_access_preset_assignment` calls `POST /api/access-proposals` with kind `revoke_preset_assignment`.
 
-```sh
-git grep -l 'tool-service-name' | xargs perl -pi -e 's/tool-service-name/proof-service/g'
-git grep -l 'Tool service name' | xargs perl -pi -e 's/Tool service name/Proof service/g'
-git grep -l '@helloerik-ai/tool-service-name' | xargs perl -pi -e 's/\@helloerik-ai\/tool-service-name/\@helloerik-ai\/proof-service/g'
-```
+The manifest in [`src/manifest.ts`](src/manifest.ts) grants each tool only its named route. Arguments cannot select an organization, actor, conversation or request id. The claimed invocation supplies those values and the delegated authority.
 
-The first replacement already changes the package name, so the third command should normally report no matching files. Confirm no template identity remains:
+## Access Semantics
 
-```sh
-git grep -n -E 'tool-service-name|Tool service name' -- ':!README.md'
-```
+Grant and assignment changes are proposal-only. The four access-changing tools return bounded proposal metadata and explicitly report that nothing changed; Erik applies a change only after confirmation and current-authority rechecks. Preset create, revise and archive operations are direct administrator-authorized definition changes.
 
-Then perform these deliberate edits:
+Stored grants and preset assignments are not a complete calculation of effective access. Effective access can also depend on current organization roles, connection ownership, action policy and other authorization inputs. Likewise, authorization activity records allowed, denied and approval-required connector calls; it is not a combined grant-management audit log.
 
-1. Define the service and tool contracts in [`src/manifest.ts`](src/manifest.ts). A materially different API authority contract needs a new tool name.
-2. Replace [`src/example.ts`](src/example.ts) with capability logic and update the exact handler map in [`src/start.ts`](src/start.ts).
-3. Keep product authorization in existing erik-api routes. Declare only the methods and route patterns each tool may call.
-4. Update contract tests in [`test/contract.test.ts`](test/contract.test.ts) and capability tests. Preserve every baseline refusal.
-5. Update [`.env.example`](.env.example), the three descriptors in [`environments/`](environments/), and [`deploy/pod.yaml`](deploy/pod.yaml) with names only and exact public identities.
-6. Rewrite this README and [`AGENTS.md`](AGENTS.md) with the generated service's capability, security, and operating rules.
-7. Remove `deploymentBlockedReason` from a nonlocal descriptor only after provisioning is complete and the host owner has confirmed the exact positive `expectedManifestRevision` for the reviewed manifest. Never infer or auto-increment a revision.
+Preset definitions are versioned bundles of exact current connection capabilities and approval defaults. A revision affects future assignments only. Assigning a preset materializes ordinary grants after confirmation; revoking an assignment revokes that assignment's materialized grants after confirmation.
 
-The dependencies in [`package.json`](package.json) intentionally use these exact reviewed commits:
+## Safe Results
+
+[`src/access.ts`](src/access.ts) validates all API responses before returning only the fields declared in the manifest. Lists are capped at 200 items, preset and connection capability lists at 50 items, strings and nesting are bounded, identifiers are UUIDs and timestamps are canonical ISO strings. Secret-shaped fields and values, malformed objects and expanded proposal responses are rejected.
+
+Every POST carries the claimed invocation id as an API-only `requestId`. The service does not retry uncertain mutations. API 401, 403 and 404 refusals remain `not-started`; transport or unreadable post-dispatch outcomes remain `unknown`.
+
+## API Contract Required From Erik
+
+The grant, connection-capability and activity projections match the existing Erik APIs. The new proposal and preset APIs must satisfy these contracts:
+
+1. Every POST accepts `requestId` equal to the claimed invocation id and durably binds replay to the original request body and result.
+2. `POST /api/access-proposals` accepts the four documented `kind` bodies and returns exactly `{ id, summary, expiresAt }`. It creates no access change before confirmation.
+3. Proposal confirmation rechecks membership, administrator role where required, current grant authority, current connection capabilities and hard grant limits.
+4. Preset capability input is `{ connectionId, action, approval? }`, where omitted approval means `none`. Read projections enrich it with `connectionLabel`, capability `label` and `description`.
+5. Preset summaries contain `id`, `name`, optional `description`, `status`, current `revision`, `capabilityCount`, `createdAt` and `updatedAt`. A detail additionally contains current `capabilities`.
+6. Assignment projections contain `id`, preset identity and name, fixed revision, member identity and name, status, optional expiry, creation time and optional revocation time.
+7. `GET /api/access-preset-assignments?presetId=<uuid>` applies the same organization and administrator scope as the unfiltered route and never widens the manifest route.
+8. All identifiers are UUIDs, timestamps are canonical ISO strings, list responses are arrays, and the API does not include credentials, tokens or control-plane fields in these responses.
+
+## Provenance And Pins
+
+This worktree was generated from accepted `tool-service-template` main commit `f4f1bb9`, whose accepted template source was `f7b2f5dd3f07defeadfa24535e6fad0adc373bdd`.
+
+The shared packages remain pinned to reviewed full commits:
 
 1. `@helloerik-ai/tool-service-runtime`: `519efb0057bdc03b9ea5358482cf86f208c4fbbc`
 2. `@helloerik-ai/tool-service-deployment`: `cc59deb1fa74f4a44ce541b68f97ae3de4aee2f5`
 
-Review and update a full commit deliberately. Never substitute a branch, tag, local link, or floating version.
+Do not substitute a branch, tag, workspace link or floating range.
 
-## Architecture
-
-[`src/app.ts`](src/app.ts) owns the generic HTTP sequence: strict route/method/media type, abort-aware bounded streaming read, runtime argument parsing, atomic claim, exact reviewed-versus-claimed grant validation, tool dispatch, cancellation handling, and bounded safe serialization. It refuses to start unless manifest tools and handlers match exactly.
-
-[`src/erik-api.ts`](src/erik-api.ts) is the only delegated Erik API client. Before a network call it requires the fixed API origin and checks the exact method and canonical path against both the selected reviewed manifest grants and the grants returned by claim. It refuses redirects, uses the invocation credential, propagates the combined inbound/deadline signal, cancels discarded response bodies, bounds JSON responses, and distinguishes a local or known refusal from an outcome-unknown failure after dispatch.
-
-[`src/registration.ts`](src/registration.ts) retains readiness only after strict registration succeeds. `/health` is `503 starting` before that first success and then reports the generated Git commit plus Erik's accepted manifest revision and digest. A later heartbeat failure does not erase the last successful readiness evidence.
-
-[`test/harness.ts`](test/harness.ts) is a reusable HTTP harness for generated services. The baseline tests cover malformed manifests, missing or mismatched invocation identity, expired deadlines including a stalled streamed body, oversized streamed requests and results, claim refusal before work, widened claim authority, undeclared API route refusal before network activity, and safe errors.
-
-## Local Development
+## Local Verification
 
 Node 24.15.0 and pnpm 10.17.1 are required:
 
@@ -56,36 +70,14 @@ n exec 24.15.0 pnpm install --frozen-lockfile
 n exec 24.15.0 pnpm verify
 n exec 24.15.0 pnpm secret-scan
 git diff --check
-cp .env.example .env
 ```
 
-Fill [`.env`](.env.example) locally without committing it, then run `n exec 24.15.0 pnpm dev`. The example tool returns Unicode character and whitespace-delimited word counts and makes no Erik API call. It is deterministic and safe for proving the invocation path, but it is not intended as product functionality.
+Use the setting names in [`.env.example`](.env.example) in an ignored local `.env`, supply local values, and run `n exec 24.15.0 pnpm dev` when an Erik API implementing the delegated routes is available.
 
-`pnpm build` delegates cleanup, clean-Git provenance, and retained exact manifest generation to the pinned deployment CLI. Local dirty builds report `development`. Dev and Production builds refuse dirty or missing Git provenance. The generated `dist/tool-service-manifest.json` is the exact manifest served by the compiled source and retained in artifacts.
+## Environments And Deployment
 
-## Invocation Rules
+The descriptors in [`environments/`](environments/) contain public identities and required setting names only. Local pairs with `http://127.0.0.1:3001`. Dev pairs `https://access-tools-dev.helloerik.ai` only with `https://api-dev.helloerik.ai`. Production pairs `https://access-tools.helloerik.ai` only with `https://api.helloerik.ai`.
 
-The service accepts only `POST` with exact `Content-Type: application/json`. Request bytes are capped before JSON parsing. The runtime validates singleton identity headers, credential shape, service/tool binding, and a deadline no more than 60 seconds away. The service then claims the invocation against its fixed Erik API before handler state or work.
+Dev and Production remain blocked until their service, route, DNS, settings, registry entry and exact accepted manifest revision are confirmed. Do not remove a `deploymentBlockedReason` or invent `expectedManifestRevision`.
 
-Capability handlers receive authoritative claim context and `DelegatedErikApiClient`. They must validate capability-specific arguments even though Erik validates the accepted JSON Schema, propagate cancellation, and avoid returning secrets or unbounded private data. A generic exception is never exposed; because work may have started, it returns an `unknown` outcome.
-
-## Environments and Deployment
-
-The descriptors in [`environments/`](environments/) bind `serviceId` to the manifest and contain public identities and required setting names only. Local pairs with `http://127.0.0.1:3001`; Dev pairs only with `https://api-dev.helloerik.ai`; Production pairs only with `https://api.helloerik.ai`. Nonlocal runtime configuration also verifies the service's exact environment-qualified hostname. An unblocked nonlocal descriptor must carry the host owner's exact positive `expectedManifestRevision`; generated placeholders remain blocked instead of inventing that evidence.
-
-[`deploy/pod.yaml`](deploy/pod.yaml) defines a non-root Node 24.15 container, private `/run/tool-service/runtime.env`, `HOST=0.0.0.0`, loopback-only host publishing, and an immutable repository-built release mounted at `/app/current`.
-
-After platform provisioning removes the explicit Dev block:
-
-```sh
-n exec 24.15.0 pnpm validate:environment environments/dev.json --deployed
-n exec 24.15.0 pnpm deploy:dev
-```
-
-Rollback selects an already installed full commit and uses the same guarded target, lock, digest, public evidence, and verified restoration path:
-
-```sh
-n exec 24.15.0 pnpm rollback:dev -- <full-commit-sha>
-```
-
-Production is deployed only after acceptance and merge. The clean service `main` must equal `origin/main`, and Velumi must build it through the service site's configured GitHub source and automatic deployment. Never upload an artifact, deploy a task branch, change live configuration from repository scripts, or use the Dev CLI for Production. Verify `/health` against the exact service commit and accepted manifest evidence, and verify the well-known manifest byte-for-byte against the retained build manifest.
+Production deploys only after acceptance and merge, from clean `main` equal to `origin/main`, through the configured Velumi GitHub source. Never upload a local artifact or deploy Production from a task branch.
